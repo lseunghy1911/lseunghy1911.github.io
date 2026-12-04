@@ -1,0 +1,97 @@
+name: Publish research site with Steam playtime
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Build site with the four most-played games
+        env:
+          STEAM_WEB_API_KEY: ${{ secrets.STEAM_WEB_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import datetime, html, json, os, re, shutil, urllib.parse, urllib.request
+          from pathlib import Path
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, url):
+                  return None
+
+          key = os.environ.get('STEAM_WEB_API_KEY', '').strip()
+          if not key:
+              raise SystemExit('Add the STEAM_WEB_API_KEY repository secret before publishing.')
+          profile = '76561198447664571'
+          query = urllib.parse.urlencode({'steamid': profile, 'include_appinfo': '1', 'include_played_free_games': '1', 'format': 'json'})
+          request = urllib.request.Request('https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?' + query, headers={'x-webapi-key': key, 'Accept': 'application/json'})
+          try:
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=20) as response:
+                  data = json.load(response).get('response', {}).get('games')
+          except Exception:
+              raise SystemExit('Steam API request failed. Check the secret and public Steam game details.') from None
+          if not isinstance(data, list):
+              raise SystemExit('Steam did not return a public games list.')
+          games = sorted((g for g in data if isinstance(g, dict) and type(g.get('appid')) is int and g['appid'] > 0 and type(g.get('playtime_forever')) is int and g['playtime_forever'] > 0 and isinstance(g.get('name'), str) and g['name'].strip()), key=lambda g: (-g['playtime_forever'], g['appid']))[:4]
+          if not games:
+              raise SystemExit('Steam did not return any public games with recorded playtime.')
+
+          out = Path('_site')
+          out.mkdir()
+          for p in Path('.').iterdir():
+              if p.is_file() and p.suffix.lower() in {'.html','.css','.pdf','.webp','.jpg','.jpeg','.svg','.bib'}:
+                  shutil.copyfile(p, out / p.name)
+          homepage = out / 'index.html'
+          source = homepage.read_text(encoding='utf-8')
+          rows = []
+          for game in games:
+              app = game['appid']
+              name = html.escape(game['name'].strip()[:160])
+              stem = game.get('img_icon_url') or ''
+              if isinstance(stem, str) and re.fullmatch('[a-fA-F0-9]{40}', stem):
+                  icon = f'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{app}/{stem}.jpg'
+              else:
+                  icon = f'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/capsule_sm_120.jpg'
+              hours = game['playtime_forever'] / 60
+              rows.append(f'<li><a href="https://store.steampowered.com/app/{app}/"><img src="{icon}" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><span>{name}</span></a><span class="steam-hours">{hours:,.1f} h</span></li>')
+          now = datetime.datetime.now(datetime.timezone.utc)
+          section = ('<section id="outside"><div class="section-head"><h2>Outside Research</h2></div>'
+              f'<p class="hobby-intro">Most played on Steam · <a href="https://steamcommunity.com/profiles/{profile}">Steam profile</a></p>'
+              '<ol class="steam-list" aria-label="Games ranked by total playtime">' + ''.join(rows) + '</ol>'
+              f'<p class="steam-status">Updated <time datetime="{now.isoformat()}">{now:%b %d, %Y · %H:%M} UTC</time> · Steam lifetime playtime</p></section>')
+          source, changed = re.subn(r'<section id="outside">.*?</section>', lambda _: section, source, flags=re.S)
+          if changed != 1:
+              raise SystemExit('Expected exactly one Outside Research section.')
+          homepage.write_text(source, encoding='utf-8')
+          with (out / 'style.css').open('a', encoding='utf-8') as css:
+              css.write("""
+          .steam-list{list-style:none;margin:.55rem 0 0;padding:0;max-width:38rem}
+          .steam-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.85rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+          .steam-list a{display:flex;align-items:center;gap:.6rem;min-width:0}
+          .steam-list img{flex:none;display:block;width:32px;height:32px;border-radius:3px;object-fit:cover;background:var(--rain-blue)}
+          .steam-hours{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
+          .steam-status{font-size:.9rem;color:var(--quiet);margin-top:.42rem}
+          """)
+          print(f'Built homepage with {len(rows)} ranked games.')
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment
