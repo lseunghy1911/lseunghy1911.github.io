@@ -56,7 +56,7 @@ jobs:
           out = Path('_site')
           out.mkdir()
           for p in Path('.').iterdir():
-              if p.is_file() and p.suffix.lower() in {'.html','.css','.pdf','.webp','.jpg','.jpeg','.svg','.bib'}:
+              if p.is_file() and p.suffix.lower() in {'.html','.css','.pdf','.webp','.jpg','.jpeg','.svg','.bib','.png'}:
                   shutil.copyfile(p, out / p.name)
           homepage = out / 'index.html'
           source = homepage.read_text(encoding='utf-8')
