@@ -204,3 +204,18 @@ a:focus-visible,summary:focus-visible{outline-color:var(--bitl-red)}
 .game-photo figcaption strong{display:block;color:var(--ink);font-size:1rem}
 .game-photo figcaption span{display:block}
 @media(max-width:550px){.outside-grid{grid-template-columns:1fr}}
+
+
+/* Shared alignment and a little more room for imagery. */
+@media (min-width: 681px) {
+  .mast-inner nav{justify-content:flex-end}
+  .hero-grid{grid-template-columns:minmax(0,1fr) minmax(190px,24%);gap:clamp(1.65rem,4vw,2.8rem)}
+  .hero-grid .portrait{justify-self:end}
+}
+#outside .steam-list{display:grid;grid-template-columns:1fr;max-width:none;gap:0 1.5rem}
+#outside .steam-list li{min-width:0;align-items:center;gap:.75rem}
+#outside .steam-list a span{overflow-wrap:anywhere}
+#outside .steam-list img{width:42px;height:42px}
+@media (min-width: 760px) {
+  #outside .steam-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
