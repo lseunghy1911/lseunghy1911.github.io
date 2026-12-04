@@ -23,13 +23,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
-      - name: Build site with the four most-played games
+      - name: Build site with the six most-played games
         env:
           STEAM_WEB_API_KEY: ${{ secrets.STEAM_WEB_API_KEY }}
         run: |
           python3 - <<'PY'
           import datetime, html, json, os, re, shutil, urllib.parse, urllib.request
           from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, url):
@@ -48,7 +49,7 @@ jobs:
               raise SystemExit('Steam API request failed. Check the secret and public Steam game details.') from None
           if not isinstance(data, list):
               raise SystemExit('Steam did not return a public games list.')
-          games = sorted((g for g in data if isinstance(g, dict) and type(g.get('appid')) is int and g['appid'] > 0 and type(g.get('playtime_forever')) is int and g['playtime_forever'] > 0 and isinstance(g.get('name'), str) and g['name'].strip()), key=lambda g: (-g['playtime_forever'], g['appid']))[:4]
+          games = sorted((g for g in data if isinstance(g, dict) and type(g.get('appid')) is int and g['appid'] > 0 and type(g.get('playtime_forever')) is int and g['playtime_forever'] > 0 and isinstance(g.get('name'), str) and g['name'].strip()), key=lambda g: (-g['playtime_forever'], g['appid']))[:6]
           if not games:
               raise SystemExit('Steam did not return any public games with recorded playtime.')
 
@@ -59,17 +60,40 @@ jobs:
                   shutil.copyfile(p, out / p.name)
           homepage = out / 'index.html'
           source = homepage.read_text(encoding='utf-8')
-          rows = []
-          for game in games:
+          def info(game):
               app = game['appid']
-              name = html.escape(game['name'].strip()[:160])
-              stem = game.get('img_icon_url') or ''
-              if isinstance(stem, str) and re.fullmatch('[a-fA-F0-9]{40}', stem):
-                  icon = f'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{app}/{stem}.jpg'
-              else:
-                  icon = f'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/capsule_sm_120.jpg'
-              hours = game['playtime_forever'] / 60
-              rows.append(f'<li><a href="https://store.steampowered.com/app/{app}/"><img src="{icon}" width="32" height="32" alt="" loading="lazy" referrerpolicy="no-referrer"><span>{name}</span></a><span class="steam-hours">{hours:,.1f} h</span></li>')
+              cover = f'https://cdn.cloudflare.steamstatic.com/steam/apps/{app}/header.jpg'
+              try:
+                  req = urllib.request.Request(cover, method='HEAD')
+                  with urllib.request.urlopen(req, timeout=5) as res:
+                      cover_ok = res.headers.get('Content-Type', '').startswith('image/')
+              except Exception:
+                  cover_ok = False
+              if not cover_ok:
+                  stem = game.get('img_icon_url') or ''
+                  cover = f'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{app}/{stem}.jpg' if isinstance(stem, str) and re.fullmatch('[a-fA-F0-9]{40}', stem) else ''
+              params = urllib.parse.urlencode({'steamid': profile, 'appid': str(app), 'l': 'english'})
+              req = urllib.request.Request('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?' + params, headers={'x-webapi-key': key, 'Accept': 'application/json'})
+              achievement = ''
+              try:
+                  with urllib.request.build_opener(NoRedirect).open(req, timeout=8) as res:
+                      stats = json.load(res).get('playerstats', {})
+                  items = stats.get('achievements')
+                  if stats.get('success') and isinstance(items, list) and items and all(isinstance(a, dict) and a.get('achieved') in (0, 1) for a in items):
+                      unlocked = sum(a.get('achieved') == 1 for a in items)
+                      achievement = f'<span class="steam-achievements">{unlocked} / {len(items)} achievements</span>'
+              except Exception:
+                  pass
+              return cover, achievement
+
+          rows = []
+          with ThreadPoolExecutor(max_workers=6) as pool:
+              for game, (image, achievement) in zip(games, pool.map(info, games)):
+                  app = game['appid']
+                  name = html.escape(game['name'].strip()[:160])
+                  hours = game['playtime_forever'] / 60
+                  cover = f'<img src="{image}" width="96" height="45" alt="" loading="lazy" referrerpolicy="no-referrer">' if image else '<span class="steam-image-placeholder" aria-hidden="true"></span>'
+                  rows.append(f'<li><a href="https://store.steampowered.com/app/{app}/">{cover}<span>{name}</span></a><div class="steam-metrics"><span class="steam-hours">{hours:,.1f} h</span>{achievement}</div></li>')
           now = datetime.datetime.now(datetime.timezone.utc)
           section = ('<section id="outside"><div class="section-head"><h2>Outside Research</h2></div>'
               f'<p class="hobby-intro">Most played on Steam · <a href="https://steamcommunity.com/profiles/{profile}">Steam profile</a></p>'
@@ -78,6 +102,7 @@ jobs:
           source, changed = re.subn(r'<section id="outside">.*?</section>', lambda _: section, source, flags=re.S)
           if changed != 1:
               raise SystemExit('Expected exactly one Outside Research section.')
+          source = source.replace('href="style.css"', 'href="style.css?v=steam6"', 1)
           homepage.write_text(source, encoding='utf-8')
           with (out / 'style.css').open('a', encoding='utf-8') as css:
               css.write("""
@@ -87,6 +112,12 @@ jobs:
           .steam-list img{flex:none;display:block;width:32px;height:32px;border-radius:3px;object-fit:cover;background:var(--rain-blue)}
           .steam-hours{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
           .steam-status{font-size:.9rem;color:var(--quiet);margin-top:.42rem}
+          @media(min-width:681px){.hero-grid{grid-template-columns:minmax(0,1fr) 176px;gap:2.6rem}}
+          #outside .steam-list li{padding:.58rem 0}
+          #outside .steam-list img,.steam-image-placeholder{display:block;flex:none;width:96px;height:45px;border-radius:3px;background:var(--rain-blue);object-fit:cover}
+          .steam-metrics{display:flex;flex-direction:column;align-items:flex-end;gap:.08rem}
+          .steam-achievements{font-size:.83rem;color:var(--quiet);white-space:nowrap}
+          @media(max-width:500px){#outside .steam-list img,.steam-image-placeholder{width:74px;height:35px}.steam-achievements{font-size:.75rem}}
           """)
           print(f'Built homepage with {len(rows)} ranked games.')
           PY
