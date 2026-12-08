@@ -1,4 +1,4 @@
-name: Publish research site with Steam playtime
+name: Publish research site with Steam activity
 on:
   push:
     branches: [main]
@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
-      - name: Build site with the six most-played games
+      - name: Build site with Steam playtime and recency
         env:
           STEAM_WEB_API_KEY: ${{ secrets.STEAM_WEB_API_KEY }}
         run: |
@@ -49,9 +49,17 @@ jobs:
               raise SystemExit('Steam API request failed. Check the secret and public Steam game details.') from None
           if not isinstance(data, list):
               raise SystemExit('Steam did not return a public games list.')
-          games = sorted((g for g in data if isinstance(g, dict) and type(g.get('appid')) is int and g['appid'] > 0 and type(g.get('playtime_forever')) is int and g['playtime_forever'] > 0 and isinstance(g.get('name'), str) and g['name'].strip()), key=lambda g: (-g['playtime_forever'], g['appid']))[:6]
-          if not games:
+          owned = [g for g in data if isinstance(g, dict) and type(g.get('appid')) is int and g['appid'] > 0 and type(g.get('playtime_forever')) is int and g['playtime_forever'] > 0 and isinstance(g.get('name'), str) and g['name'].strip()]
+          popular = sorted(owned, key=lambda g: (-g['playtime_forever'], g['appid']))[:3]
+          now = datetime.datetime.now(datetime.timezone.utc)
+          def last_played(game):
+              stamp = game.get('rtime_last_played')
+              return stamp if type(stamp) is int and 0 < stamp <= now.timestamp() else 0
+          recent = sorted((g for g in owned if last_played(g)), key=lambda g: (-last_played(g), g['appid']))[:3]
+          if not popular:
               raise SystemExit('Steam did not return any public games with recorded playtime.')
+          if len(recent) < 3:
+              print('Steam returned fewer than three public last-played timestamps.')
 
           out = Path('_site')
           out.mkdir()
@@ -86,40 +94,34 @@ jobs:
                   pass
               return cover, achievement
 
-          rows = []
+          def game_row(game, assets, show_date):
+              app = game['appid']
+              image, achievement = assets[app]
+              name = html.escape(game['name'].strip()[:160])
+              hours = game['playtime_forever'] / 60
+              cover = f'<img src="{image}" width="460" height="215" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' if image else '<span class="steam-image-placeholder" aria-hidden="true"></span>'
+              date = ''
+              if show_date:
+                  played = datetime.datetime.fromtimestamp(last_played(game), datetime.timezone.utc)
+                  date = f'<time class="steam-last-played" datetime="{played.isoformat()}">Played {played:%b %d, %Y}</time>'
+              return f'<li><a href="https://store.steampowered.com/app/{app}/">{cover}<span>{name}</span></a>{date}<div class="steam-metrics"><span class="steam-hours">{hours:,.1f} h</span>{achievement}</div></li>'
+
+          games = {g['appid']: g for g in popular + recent}
           with ThreadPoolExecutor(max_workers=6) as pool:
-              for game, (image, achievement) in zip(games, pool.map(info, games)):
-                  app = game['appid']
-                  name = html.escape(game['name'].strip()[:160])
-                  hours = game['playtime_forever'] / 60
-                  cover = f'<img src="{image}" width="96" height="45" alt="" loading="lazy" referrerpolicy="no-referrer">' if image else '<span class="steam-image-placeholder" aria-hidden="true"></span>'
-                  rows.append(f'<li><a href="https://store.steampowered.com/app/{app}/">{cover}<span>{name}</span></a><div class="steam-metrics"><span class="steam-hours">{hours:,.1f} h</span>{achievement}</div></li>')
-          now = datetime.datetime.now(datetime.timezone.utc)
+              assets = dict(zip(games, pool.map(info, games.values())))
+          def group(title, entries, show_date=False):
+              items = ''.join(game_row(g, assets, show_date) for g in entries)
+              empty = '<p class="steam-status">No public last-played timestamps were returned.</p>'
+              return f'<div class="steam-group"><h3>{title}</h3>' + (f'<ol class="steam-list" aria-label="{title}">{items}</ol>' if items else empty) + '</div>'
           section = ('<section id="outside"><div class="section-head"><h2>Outside Research</h2></div>'
-              f'<p class="hobby-intro">Most played on Steam · <a href="https://steamcommunity.com/profiles/{profile}">Steam profile</a></p>'
-              '<ol class="steam-list" aria-label="Games ranked by total playtime">' + ''.join(rows) + '</ol>'
-              f'<p class="steam-status">Updated <time datetime="{now.isoformat()}">{now:%b %d, %Y · %H:%M} UTC</time> · Steam lifetime playtime</p></section>')
+              f'<p class="hobby-intro">Gaming · <a href="https://steamcommunity.com/profiles/{profile}">Steam profile</a></p>'
+              '<div class="steam-groups">' + group('Most played', popular) + group('Recently played', recent, True) + '</div>'
+              f'<p class="steam-status">Updated <time datetime="{now.isoformat()}">{now:%b %d, %Y · %H:%M} UTC</time> · Hours are lifetime totals · Dates in UTC</p></section>')
           source, changed = re.subn(r'<section id="outside">.*?</section>', lambda _: section, source, flags=re.S)
           if changed != 1:
               raise SystemExit('Expected exactly one Outside Research section.')
-          source = source.replace('href="style.css"', 'href="style.css?v=steam6"', 1)
           homepage.write_text(source, encoding='utf-8')
-          with (out / 'style.css').open('a', encoding='utf-8') as css:
-              css.write("""
-          .steam-list{list-style:none;margin:.55rem 0 0;padding:0;max-width:38rem}
-          .steam-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.85rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
-          .steam-list a{display:flex;align-items:center;gap:.6rem;min-width:0}
-          .steam-list img{flex:none;display:block;width:32px;height:32px;border-radius:3px;object-fit:cover;background:var(--rain-blue)}
-          .steam-hours{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
-          .steam-status{font-size:.9rem;color:var(--quiet);margin-top:.42rem}
-          @media(min-width:681px){.hero-grid{grid-template-columns:minmax(0,1fr) 176px;gap:2.6rem}}
-          #outside .steam-list li{padding:.58rem 0}
-          #outside .steam-list img,.steam-image-placeholder{display:block;flex:none;width:96px;height:45px;border-radius:3px;background:var(--rain-blue);object-fit:cover}
-          .steam-metrics{display:flex;flex-direction:column;align-items:flex-end;gap:.08rem}
-          .steam-achievements{font-size:.83rem;color:var(--quiet);white-space:nowrap}
-          @media(max-width:500px){#outside .steam-list img,.steam-image-placeholder{width:74px;height:35px}.steam-achievements{font-size:.75rem}}
-          """)
-          print(f'Built homepage with {len(rows)} ranked games.')
+          print(f'Built homepage with {len(popular)} most-played and {len(recent)} recently played games.')
           PY
       - uses: actions/upload-pages-artifact@v3
         with:
