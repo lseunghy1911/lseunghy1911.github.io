@@ -245,3 +245,40 @@ a:focus-visible,summary:focus-visible{outline-color:var(--bitl-red)}
 /* Keep card insets ahead of the deployment fallback list styles. */
 #outside ol.steam-list > li{padding:0 .78rem .72rem}
 @media(max-width:440px){#outside ol.steam-list > li{padding:0 .58rem .58rem}}
+
+/* Project rows, inline abstracts, and paired Steam rankings */
+@media(min-width:681px){.hero-grid{grid-template-columns:minmax(0,1fr) 176px;gap:2.6rem}}
+#projects{--section-accent:var(--rain-green-rule)}
+#projects .project-note{grid-column:1/-1;font-size:.95rem;color:var(--quiet)}
+#projects .record-date{text-align:right;font-variant-numeric:tabular-nums}
+#projects .project-sponsor{font-size:.94rem}
+.paper-row h3{line-height:1.28}
+.paper-row .paper-abstract{background:none;border:0;margin:.25rem 0 0;padding:0;max-width:70ch}
+.paper-row .paper-abstract summary{display:list-item;width:fit-content;color:var(--link);font-size:.95rem;padding:.24rem 0}
+.paper-row .paper-abstract p{font-size:.96rem;margin:.14rem 0 .35rem}
+.paper-row .paper-abstract>a{font-size:.9rem}
+#outside .steam-groups{display:grid;gap:1.2rem}
+#outside .steam-group{min-width:0}
+#outside .steam-group h3{font-size:1.02rem;margin:0;padding-bottom:.35rem;border-bottom:2px solid var(--rain-blue-rule)}
+#outside .steam-group + .steam-group h3{border-color:var(--rain-violet-rule)}
+#outside .steam-group .steam-list{grid-template-columns:repeat(3,minmax(0,1fr));list-style:none;padding:0;gap:.85rem;margin:.6rem 0 0}
+#outside .steam-group .steam-metrics{display:flex}
+#outside .steam-group .steam-achievements{color:var(--quiet);white-space:normal}
+#outside .steam-group .steam-hours{font-weight:650;font-variant-numeric:tabular-nums}
+#outside .steam-group .steam-hours,#outside .steam-group .steam-achievements{line-height:1.3}
+#outside .steam-last-played{display:block;font-size:.77rem;color:var(--quiet);line-height:1.3}
+#outside .steam-status{color:var(--quiet)}
+@media(max-width:680px){
+ .mast-inner nav{gap:.3rem .85rem;line-height:1.4}
+ #outside .steam-groups{grid-template-columns:repeat(2,minmax(0,1fr));gap:.68rem}
+ #outside .steam-group .steam-list{grid-template-columns:minmax(0,1fr);grid-auto-rows:1fr;gap:.55rem}
+ #outside .steam-group{display:grid;grid-template-rows:auto 1fr}
+ #outside .steam-group h3{font-size:.94rem;white-space:normal}
+ #outside .steam-group .steam-metrics{display:grid;gap:.12rem}
+ #outside .steam-group .steam-list a{font-size:.9rem}
+}
+@media(max-width:550px){
+ #projects .record-date{text-align:left}
+ #projects .project-note{font-size:.9rem}
+ .paper-row .paper-abstract summary{padding:.36rem 0}
+}
